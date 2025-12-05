@@ -1,0 +1,221 @@
+<!--
+  井字棋單檔專案：tic-tac-toe-web.html
+  使用方式：將此檔案另存為 index.html，然後用瀏覽器打開即可。
+  功能：雙人本機對戰、計分板（X / O / 平手）、重開局、重置計分
+  作者：ChatGPT（依據使用者上傳的投影片內容整合）
+-->
+
+<!doctype html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>XO 井字棋 — 雙人對戰</title>
+  <style>
+    :root{
+      --bg: #0f1226;
+      --text: #e7e8ee;
+      --x: #ff6b6b;
+      --o: #4dd0e1;
+      --win: #ffe066;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;}
+    body{
+      margin:0; font-family: 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+      background:var(--bg); color:var(--text); display:grid; place-items:center; padding:24px;
+    }
+
+    .container{ width: min(720px, 96%); text-align:center; }
+    h1{ margin:0 0 16px 0; font-size:24px; }
+    .status{ margin-bottom:12px; display:flex; gap:12px; justify-content:center; align-items:center; flex-wrap:wrap; }
+    .status span{ font-size:16px; }
+    .board{
+      display:grid; grid-template-columns: repeat(3, 1fr); gap:12px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+      padding:12px; border-radius:14px; width:min(560px, 92%); aspect-ratio:1/1;
+    }
+    .cell{
+      border-radius:10px; background:linear-gradient(180deg,#121430,#0e1030); border:1px solid rgba(255,255,255,0.03);
+      font-size:48px; font-weight:800; display:grid; place-items:center;
+      cursor:pointer; user-select:none; -webkit-tap-highlight-color:transparent;
+    }
+    .cell.x{ color:var(--x); }
+    .cell.o{ color:var(--o); }
+    .cell.win{ background:var(--win); color:#000; }
+
+    .controls{ margin-top:12px; display:flex; gap:8px; justify-content:center; }
+    .scoreboard{ margin-top:16px; text-align:left; display:inline-block; background:rgba(255,255,255,0.02); padding:10px 14px; border-radius:10px; }
+    .scoreboard h2{ margin:0 0 8px 0; font-size:18px; }
+    button{ padding:8px 12px; border-radius:10px; border:0; background:#21264a; color:var(--text); cursor:pointer; }
+    button:disabled{ opacity:.5; cursor:not-allowed; }
+
+    /* 小螢幕優化 */
+    @media (max-width:420px){
+      .cell{ font-size:34px; }
+      .scoreboard{ width:100%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <h1>XO 井字棋</h1>
+
+    <div class="status">
+      <span>目前輪到：<strong id="turn">X</strong></span>
+      <span id="state"></span>
+    </div>
+
+    <section id="board" class="board" aria-label="井字棋棋盤">
+      <!-- 9 格按鈕格子 -->
+      <button class="cell" data-idx="0" aria-label="格子 1"></button>
+      <button class="cell" data-idx="1" aria-label="格子 2"></button>
+      <button class="cell" data-idx="2" aria-label="格子 3"></button>
+      <button class="cell" data-idx="3" aria-label="格子 4"></button>
+      <button class="cell" data-idx="4" aria-label="格子 5"></button>
+      <button class="cell" data-idx="5" aria-label="格子 6"></button>
+      <button class="cell" data-idx="6" aria-label="格子 7"></button>
+      <button class="cell" data-idx="7" aria-label="格子 8"></button>
+      <button class="cell" data-idx="8" aria-label="格子 9"></button>
+    </section>
+
+    <!-- 計分板 -->
+    <div class="scoreboard" aria-live="polite">
+      <h2>計分板</h2>
+      <p>X 勝場：<span id="score-x">0</span></p>
+      <p>O 勝場：<span id="score-o">0</span></p>
+      <p>平手次數：<span id="score-draw">0</span></p>
+    </div>
+
+    <div class="controls">
+      <button id="reset">重開一局</button>
+      <button id="reset-all">重置計分</button>
+    </div>
+  </main>
+
+  <script>
+    // DOM 元素
+    const boardEl = document.getElementById('board');
+    const cells = Array.from(document.querySelectorAll('.cell'));
+    const btnReset = document.getElementById('reset');
+    const btnResetAll = document.getElementById('reset-all');
+    const turnEl = document.getElementById('turn');
+    const stateEl = document.getElementById('state');
+
+    // 計分板元素
+    const scoreXEl = document.getElementById('score-x');
+    const scoreOEl = document.getElementById('score-o');
+    const scoreDrawEl = document.getElementById('score-draw');
+
+    // 遊戲變數
+    let board; // Array(9) of 'X' | 'O' | ''
+    let current; // 'X' or 'O'
+    let active; // 遊戲是否進行中
+
+    // 計分
+    let scoreX = 0;
+    let scoreO = 0;
+    let scoreDraw = 0;
+
+    // 贏的組合
+    const WIN_LINES = [
+      [0,1,2],[3,4,5],[6,7,8], // rows
+      [0,3,6],[1,4,7],[2,5,8], // cols
+      [0,4,8],[2,4,6] // diags
+    ];
+
+    // 初始化（開始新局但保留分數）
+    function init(){
+      board = Array(9).fill('');
+      current = 'X';
+      active = true;
+
+      cells.forEach(c=>{
+        c.textContent = '';
+        c.className = 'cell';
+        c.disabled = false;
+      });
+
+      turnEl.textContent = current;
+      stateEl.textContent = '';
+    }
+
+    // 下棋函式
+    function place(idx){
+      if(!active || board[idx]) return;
+      board[idx] = current;
+      const cell = cells[idx];
+      cell.textContent = current;
+      cell.classList.add(current.toLowerCase());
+
+      const result = evaluate();
+      if(result.finished){
+        endGame(result);
+      }else{
+        switchTurn();
+      }
+    }
+
+    // 換手
+    function switchTurn(){
+      current = current === 'X' ? 'O' : 'X';
+      turnEl.textContent = current;
+    }
+
+    // 檢查是否結束
+    function evaluate(){
+      for(const line of WIN_LINES){
+        const [a,b,c] = line;
+        if(board[a] && board[a] === board[b] && board[a] === board[c]){
+          return { finished:true, winner: board[a], line };
+        }
+      }
+      if(board.every(v=>v)) return { finished:true, winner: null };
+      return { finished:false };
+    }
+
+    // 結束處理
+    function endGame({winner, line}){
+      active = false;
+      if(winner){
+        stateEl.textContent = `${winner} 勝利！`;
+        line.forEach(i => cells[i].classList.add('win'));
+        if(winner === 'X') scoreX++; else scoreO++;
+      }else{
+        stateEl.textContent = '平手';
+        scoreDraw++;
+      }
+      updateScoreboard();
+      cells.forEach(c => c.disabled = true);
+    }
+
+    // 更新計分板畫面
+    function updateScoreboard(){
+      scoreXEl.textContent = scoreX;
+      scoreOEl.textContent = scoreO;
+      scoreDrawEl.textContent = scoreDraw;
+    }
+
+    // 綁定格子點擊
+    cells.forEach(cell => {
+      cell.addEventListener('click', () => {
+        const idx = Number(cell.dataset.idx);
+        place(idx);
+      });
+    });
+
+    // 重開局（保留分數）
+    btnReset.addEventListener('click', init);
+
+    // 重置計分（並重開局）
+    btnResetAll.addEventListener('click', () => {
+      scoreX = scoreO = scoreDraw = 0;
+      updateScoreboard();
+      init();
+    });
+
+    // 啟動初始狀態
+    init();
+  </script>
+</body>
+</html>
